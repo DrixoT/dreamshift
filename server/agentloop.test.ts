@@ -910,6 +910,18 @@ test('Glob: an absolute pattern lists the files where they are, not under the fo
   assert.equal((await runBuiltin('Glob', { pattern: path.join(base, 'src', '*.ts'), path: os.tmpdir() }, { cwd: base })).text, want);
 });
 
+test('Glob finds files in dot folders and dot files, not in .git or node_modules', async () => {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(dir, 'globdot-')));
+  for (const f of ['.github/workflows/release.yml', '.env.yml', 'src/a.yml', '.git/x.yml', 'node_modules/x/i.yml']) {
+    fs.mkdirSync(path.dirname(path.join(base, f)), { recursive: true });
+    fs.writeFileSync(path.join(base, f), '');
+  }
+  const r = await runBuiltin('Glob', { pattern: '**/*.yml' }, { cwd: base });
+  const got = r.text.split('\n');
+  assert.equal(got[0], path.join(base, 'src/a.yml'), 'hidden files come after the others');
+  assert.deepEqual(got.slice(1).sort(), ['.env.yml', '.github/workflows/release.yml'].map((f) => path.join(base, f)));
+});
+
 test('Glob returns an error when path does not exist or is not a folder', async () => {
   const base = fs.mkdtempSync(path.join(dir, 'globmiss-'));
   const file = path.join(base, 'a.ts');

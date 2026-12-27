@@ -538,7 +538,7 @@ const BUILTINS: { name: string; description: string; parameters: Record<string, 
   },
   {
     name: 'Glob',
-    description: 'Find files by a glob pattern (e.g. "src/**/*.ts"), relative to path (default the chat folder). node_modules and .git are skipped.',
+    description: 'Find files by a glob pattern (e.g. "src/**/*.ts"), relative to path (default the chat folder). Hidden files are included; node_modules and .git are skipped.',
     parameters: { type: 'object', properties: { pattern: { type: 'string' }, path: { type: 'string' } }, required: ['pattern'] },
   },
   {
@@ -673,10 +673,31 @@ function notSpecial(file: string): string {
   return file;
 }
 
+/** Node's glob has no `dot` option: its wildcards skip .github, .env and the like. So a second walk, from the pattern's
+ *  first wildcard down, adds the hidden files, after the others: a big .venv never pushes the project's own files out
+ *  of the list. It matches with each leading dot written as \x01, which a wildcard does take. */
 const GLOB_WORKER = `
 const fs = require('node:fs');
+const path = require('node:path');
 const { parentPort, workerData } = require('node:worker_threads');
 const found = fs.globSync(workerData.pattern, { cwd: workerData.cwd, exclude: (p) => /(^|\\/)(node_modules|\\.git)(\\/|$)/.test(p) });
+const parts = workerData.pattern.split('/');
+const wild = parts.findIndex((p, i) => i === parts.length - 1 || /[*?[{(!]/.test(p));
+const start = parts.slice(0, wild).map((p) => p + '/').join('');
+const rest = parts.slice(wild).join('/');
+const plain = (s) => s.replace(/(^|[/{,])\\.(?=[^./])/g, '$1\\x01');
+const want = plain(rest);
+const walk = (rel, depth) => {
+  let entries = [];
+  try { entries = fs.readdirSync(path.resolve(workerData.cwd, start, rel), { withFileTypes: true }); } catch {}
+  for (const e of entries) {
+    if (e.name === 'node_modules' || e.name === '.git') continue;
+    const p = rel + e.name;
+    if (/(^|\\/)\\./.test(p) && path.matchesGlob(plain(p), want)) found.push(start + p);
+    if (e.isDirectory() && depth > 1) walk(p + '/', depth - 1);
+  }
+};
+walk('', rest.includes('**') ? Infinity : rest.split('/').length);
 parentPort.postMessage(found);
 `;
 
@@ -790,8 +811,8 @@ export async function runBuiltin(name: string, a: Record<string, unknown>, o: { 
       // Runs in a worker thread: a big folder takes seconds on the main thread, and Stop terminates the worker.
       const found = await globInWorker(str(a.pattern), base, o.signal);
       if (found === null) return { text: '[cancelled]', isError: true };
-      const list = found.filter((f) => !/(^|\/)(node_modules|\.git)\//.test(f)).slice(0, 500);
-      return { text: list.length ? list.map((f) => path.resolve(base, f)).join('\n') + (found.length > 500 ? `\n[${found.length - 500} more]` : '') : 'No files found.' };
+      const files = [...new Set(found.filter((f) => !/(^|\/)(node_modules|\.git)\//.test(f)).map((f) => path.resolve(base, f)))];
+      return { text: files.length ? files.slice(0, 500).join('\n') + (files.length > 500 ? `\n[${files.length - 500} more]` : '') : 'No files found.' };
     }
     case 'Grep': {
       const where = a.path ? abs(a.path) : o.cwd;
