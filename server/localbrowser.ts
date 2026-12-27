@@ -26,6 +26,7 @@ import path from 'node:path';
 import { pipeline } from 'node:stream';
 import { Marked, type Tokens } from 'marked';
 import { headingCss } from '../shared/contracts/headings.gen.ts';
+import { frontMatterAsCode } from '../shared/frontmatter.ts';
 import { pickInPage } from '../web/picker.ts';
 import { quietInPage } from '../web/quiet.ts';
 import { DOC_KINDS, LIB_SEGMENT, MAX_DOC, docxPage, documentPage, libFile, pdfPage } from './docview.ts';
@@ -474,7 +475,7 @@ export function markdownPage(name: string, md: string, shim: string): string {
   let tokens: ReturnType<typeof md2html.lexer>;
   let html: string;
   try {
-    tokens = md2html.lexer(md);
+    tokens = md2html.lexer(frontMatterAsCode(md));
     html = md2html.parser(tokens);
   } catch {
     // Whatever marked throws on (a RangeError from a nesting the guard missed): the text, never a dead request.
