@@ -7,9 +7,10 @@ import { FILE_REFRESH_MS, NO_FILES, closeFile, dirsToRefresh, filterPaths, folde
 import { Input } from "./components/ui/input.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./components/ui/dropdown-menu.tsx";
 import { I } from "./icons.tsx";
+import { FrameHost } from "./framehost.ts";
 import { Md } from "./md.tsx";
 import { useT, plural } from "./i18n.ts";
-import { baseName, crumbs, isMarkdown, joinPath, splitDiff, statusWord, viewText, withLineEnds, type FileDiff } from "./sidepane.ts";
+import { baseName, crumbs, isMarkdown, joinPath, pageFile, splitDiff, statusWord, viewText, withLineEnds, type FileDiff } from "./sidepane.ts";
 import { Button, CloseX, IconButton, Segmented, Shimmer } from "./ui.tsx";
 import { ChangesSkeleton, FileCodeSkeleton } from "./skeletons.tsx";
 import { Textarea } from "./components/ui/textarea.tsx";
@@ -490,6 +491,7 @@ export function FilesView({ taskId, folder, store = taskId }: { taskId: string; 
                 path={files.active}
                 line={files.line}
                 onTakeLine={takeLine}
+                onFile={open}
                 onFolder={(dir) => {
                   setExpanded((s) => new Set([...s, ...foldersTo(`${dir}/x`)]));
                   setView("tree");
@@ -560,12 +562,13 @@ export function FilesView({ taskId, folder, store = taskId }: { taskId: string; 
 
 type Save = "idle" | "saving" | "saved" | "error";
 
-export function FileView({ taskId, folder, path, line, onTakeLine, onFolder }: {
+export function FileView({ taskId, folder, path, line, onTakeLine, onFile, onFolder }: {
   taskId: string;
   folder: string;
   path: string;
   line?: FileLineTarget;
   onTakeLine: (target: FileLineTarget) => void;
+  onFile: (p: string) => void;
   onFolder: (p: string) => void;
 }) {
   const tr = useT();
@@ -684,13 +687,34 @@ export function FileView({ taskId, folder, path, line, onTakeLine, onFolder }: {
       {!error && !file && <FileCodeSkeleton label={tr("Loading…")} />}
       {file?.binary && <p className="sp-note muted">{tr("{name} is a binary file ({size}).", { name: baseName(path), size: sizeText(file.size) })}</p>}
       {file?.tooBig && !file.binary && <p className="sp-note muted">{tr("{name} is too big to show here ({size}).", { name: baseName(path), size: sizeText(file.size) })}</p>}
-      {text != null && mode === "view" && <Md className="sp-md" text={viewText(text)} />}
+      {/* A save or a reload of a changed file gives it a new time, which loads the page again. */}
+      {text != null && mode === "view" && (file?.preview
+        ? <MarkdownPage key={Math.max(file.mtime, base.current)} url={file.preview} name={baseName(path)} onFile={onFile} />
+        : <Md className="sp-md" text={viewText(text)} />)}
       {text != null && mode === "source" && <Source text={text} glow={glow} box={srcRef} />}
       {text != null && mode === "edit" && (
         <Textarea bare className="sp-edit" value={text} onChange={(e) => edit(e.target.value)} onBlur={() => void flush()} spellCheck={md} aria-label={tr("Edit {name}", { name: baseName(path) })} />
       )}
     </div>
   );
+}
+
+/** A Markdown file as its page in the local browser, so its pictures and links work as there. A link to another Markdown
+ *  file opens that file in the Files tab, so the path above and Edit stay with what shows. */
+function MarkdownPage({ url, name, onFile }: { url: string; name: string; onFile: (p: string) => void }) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const go = useRef(onFile);
+  go.current = onFile;
+  useEffect(() => {
+    const host = new FrameHost(() => frame.current, {
+      onPage: (_title, said) => {
+        const file = pageFile(url, said);
+        if (file && isMarkdown(file)) go.current(file);
+      },
+    });
+    return () => host.dispose();
+  }, [url]);
+  return <iframe ref={frame} className="sp-page" src={url} title={name} />;
 }
 
 /** A file's text with line numbers; `glow`: the line to scroll to and mark. Long files stay one block (no numbers). */

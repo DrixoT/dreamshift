@@ -214,6 +214,27 @@ test('secret names', () => {
   for (const n of ['index.html', 'keyboard.svg', 'environment.md', 'docs/a.txt']) assert.ok(!pv.secretName(n), n);
 });
 
+test('the Files tab gets the address of a file in the chat folder, and nothing counts as opened by it', () => {
+  const files = { id: 'files-tab', cwd: path.join(work, 'site') };
+  const url = pv.filesTabAddress(files, 'docs/a.txt') ?? '';
+  const r = pv.resolveLocalBrowser(url);
+  assert.ok(r.kind === 'file');
+  fs.closeSync(r.fd);
+  assert.deepEqual([r.rel, r.root.opened], ['docs/a.txt', undefined]);
+  assert.equal(pv.filesTabAddress(files, 'docs/a.txt'), url);
+  fs.mkdirSync(path.join(files.cwd, '.github'), { recursive: true });
+  fs.writeFileSync(path.join(files.cwd, '.github', 'README.md'), '# Hidden\n');
+  assert.equal(pv.filesTabAddress(files, '.github/README.md'), undefined);
+  assert.equal(pv.filesTabAddress({ id: 'files-tab', cwd: os.homedir() }, 'a.md'), undefined);
+});
+
+test('a web address in a Markdown page opens apart; a link to a file stays in the page', () => {
+  const html = pv.markdownPage('a.md', '[web](https://example.com) [file](docs/b.md) <a href="https://x.test">', '');
+  assert.match(html, /<a target="_blank" rel="noreferrer" href="https:\/\/example\.com">/);
+  assert.match(html, /<a href="docs\/b\.md">/);
+  assert.equal(html.match(/<a /g)?.length, 2);
+});
+
 test('a deleted task takes its tokens along', () => {
   const url = pv.localBrowserUrlFor({ id: 'gone', cwd: work }, 'site/index.html');
   assert.equal(pv.resolveLocalBrowser(url).kind, 'file');
