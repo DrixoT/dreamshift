@@ -360,6 +360,8 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
  * The first script of every served page: storage in memory (the sandbox has none), the page's title and address
  * for the pane, the element picker on the pane's request, and quiet while the pane is hidden (web/quiet.ts: its
  * sound pauses), and says it again when the pane asks (`hello`: the pane's proof that the page arrived, web/framecheck.ts).
+ * `reload`: the file changed; the place scrolled to goes along in the window's name, as a sandboxed page gets none back.
+ * Pictures get their height late: until they have it nothing moves the page (`overflowAnchor`), and a person who scrolled meanwhile stays there.
  * It talks only to its parent window. (Anyone who
  * frames the page needs its token; what it hears is the page's own title, address and the elements picked in it.)
  */
@@ -375,6 +377,10 @@ var P=${pick};
 var Q=${quiet};
 function say(m){try{window.parent.postMessage(Object.assign({taskdesk:1},m),"*")}catch(e){}}
 var last="";function info(){var k=document.title+"\\n"+location.href;if(k===last)return;last=k;say({kind:"page",title:document.title,url:location.href})}
+var y=/^td-y:(\\d+)/.exec(window.name),at,root=document.documentElement;
+if(y){window.name="";root.style.overflowAnchor="none";
+addEventListener("DOMContentLoaded",function(){scrollTo(0,+y[1]);at=scrollY});
+addEventListener("load",function(){if(scrollY===at)scrollTo(0,+y[1]);root.style.overflowAnchor=""})}
 addEventListener("DOMContentLoaded",info);addEventListener("load",function(){last="";info()});addEventListener("hashchange",info);
 new MutationObserver(function(){info()}).observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributeFilter:["title"]});
 addEventListener("message",function(e){
@@ -385,6 +391,7 @@ addEventListener("message",function(e){
   else if(d.kind==="focus"){try{window.focus()}catch(_){}}
   else if(d.kind==="quiet"){try{Q(!!d.on)}catch(_){}}
   else if(d.kind==="hello"){last="";info()}
+  else if(d.kind==="reload"){window.name="td-y:"+scrollY;location.reload()}
 });
 })();</script>`;
 }

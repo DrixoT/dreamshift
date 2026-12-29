@@ -7,12 +7,13 @@ import { FILE_REFRESH_MS, NO_FILES, closeFile, dirsToRefresh, filterPaths, folde
 import { Input } from "./components/ui/input.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./components/ui/dropdown-menu.tsx";
 import { I } from "./icons.tsx";
+import { HELLO_WAIT_MS, frameVerdict, probeFrame } from "./framecheck.ts";
 import { FrameHost } from "./framehost.ts";
 import { Md } from "./md.tsx";
 import { useT, plural } from "./i18n.ts";
 import { baseName, crumbs, isMarkdown, joinPath, pageFile, splitDiff, statusWord, viewText, withLineEnds, type FileDiff } from "./sidepane.ts";
 import { Button, CloseX, IconButton, Segmented, Shimmer } from "./ui.tsx";
-import { ChangesSkeleton, FileCodeSkeleton } from "./skeletons.tsx";
+import { ChangesSkeleton, FileCodeSkeleton, PreviewPageSkeleton } from "./skeletons.tsx";
 import { Textarea } from "./components/ui/textarea.tsx";
 import { sizeText } from "./sizetext.ts";
 
@@ -687,9 +688,8 @@ export function FileView({ taskId, folder, path, line, onTakeLine, onFile, onFol
       {!error && !file && <FileCodeSkeleton label={tr("Loading…")} />}
       {file?.binary && <p className="sp-note muted">{tr("{name} is a binary file ({size}).", { name: baseName(path), size: sizeText(file.size) })}</p>}
       {file?.tooBig && !file.binary && <p className="sp-note muted">{tr("{name} is too big to show here ({size}).", { name: baseName(path), size: sizeText(file.size) })}</p>}
-      {/* A save or a reload of a changed file gives it a new time, which loads the page again. */}
-      {text != null && mode === "view" && (file?.preview
-        ? <MarkdownPage key={Math.max(file.mtime, base.current)} url={file.preview} name={baseName(path)} onFile={onFile} />
+      {text != null && mode === "view" && (file?.preview && save !== "error" // the page shows the file on disk, not a refused edit
+        ? <MarkdownPage url={file.preview} text={text} saving={save === "saving"} name={baseName(path)} onFile={onFile} />
         : <Md className="sp-md" text={viewText(text)} />)}
       {text != null && mode === "source" && <Source text={text} glow={glow} box={srcRef} />}
       {text != null && mode === "edit" && (
@@ -700,21 +700,69 @@ export function FileView({ taskId, folder, path, line, onTakeLine, onFile, onFol
 }
 
 /** A Markdown file as its page in the local browser, so its pictures and links work as there. A link to another Markdown
- *  file opens that file in the Files tab, so the path above and Edit stay with what shows. */
-function MarkdownPage({ url, name, onFile }: { url: string; name: string; onFile: (p: string) => void }) {
+ *  file opens that file in the Files tab, so the path above and Edit stay with what shows.
+ *  New text, or a save that ends, loads the page again. A page that does not arrive says so above the plain text. */
+function MarkdownPage({ url, text, saving, name, onFile }: { url: string; text: string; saving: boolean; name: string; onFile: (p: string) => void }) {
+  const tr = useT();
   const frame = useRef<HTMLIFrameElement>(null);
+  const talk = useRef<FrameHost | null>(null);
+  const mounted = useRef(false);
+  const [state, setState] = useState<"loading" | "shown" | "failed">("loading");
+  // A page hears `reload` only once its script runs: asked before its first word, the reload waits for that.
+  const spoke = useRef(false);
+  const again = useRef(false);
+  const load = () => {
+    again.current = !spoke.current;
+    if (spoke.current) talk.current?.reload();
+    spoke.current = false;
+  };
   const go = useRef(onFile);
   go.current = onFile;
   useEffect(() => {
     const host = new FrameHost(() => frame.current, {
       onPage: (_title, said) => {
+        spoke.current = true;
+        setState("shown");
+        if (again.current) load();
         const file = pageFile(url, said);
         if (file && isMarkdown(file)) go.current(file);
       },
     });
+    talk.current = host;
     return () => host.dispose();
   }, [url]);
-  return <iframe ref={frame} className="sp-page" src={url} title={name} />;
+  useEffect(() => {
+    if (mounted.current && !saving) {
+      setState((s) => (s === "failed" ? "loading" : s));
+      load();
+    }
+    mounted.current = true;
+  }, [text, saving]);
+  // The frame's load event also comes for an error page: only the page's own word proves it arrived (web/framecheck.ts).
+  const timer = useRef(0);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const check = () => {
+    talk.current?.hello();
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(async () => {
+      if (spoke.current) return;
+      const verdict = frameVerdict(false, await probeFrame(url), true);
+      if (!spoke.current) setState(verdict.act === "fail" ? "failed" : "shown");
+    }, HELLO_WAIT_MS);
+  };
+  if (state === "failed")
+    return (
+      <>
+        <p className="sp-note">{tr("This page did not load")}</p>
+        <Md className="sp-md" text={viewText(text)} />
+      </>
+    );
+  return (
+    <div className="sp-page">
+      <iframe ref={frame} src={url} title={name} onLoad={check} />
+      {state === "loading" && <div className="sp-page-loading"><PreviewPageSkeleton label={tr("Loading…")} /></div>}
+    </div>
+  );
 }
 
 /** A file's text with line numbers; `glow`: the line to scroll to and mark. Long files stay one block (no numbers). */

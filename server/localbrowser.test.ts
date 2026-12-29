@@ -235,6 +235,26 @@ test('a web address in a Markdown page opens apart; a link to a file stays in th
   assert.equal(html.match(/<a /g)?.length, 2);
 });
 
+test('a page told to load again comes back at the place it was scrolled to', () => {
+  const run = new Function('window', 'document', 'location', 'addEventListener', 'MutationObserver', 'scrollY', 'scrollTo', pv.shimOf().replace(/<\/?script>/g, ''));
+  const load = (name: string, scrollY: number) => {
+    const style = { overflowAnchor: '' };
+    const on: Record<string, ((e?: unknown) => void)[]> = {};
+    const win = { name, parent: { postMessage() {} }, localStorage: [], sessionStorage: [] };
+    const seen: unknown[] = [];
+    run(win, { title: '', documentElement: { style } }, { href: '', reload: () => seen.push('reload') }, (k: string, f: () => void) => (on[k] ??= []).push(f), class { observe() {} }, scrollY, (_x: number, y: number) => seen.push(y));
+    return { win, seen, style, fire: (k: string, e?: unknown) => on[k].forEach((f) => f(e)) };
+  };
+  const before = load('', 420);
+  before.fire('message', { source: before.win.parent, data: { taskdesk: 1, kind: 'reload' } });
+  const after = load(before.win.name, 0);
+  after.fire('DOMContentLoaded');
+  assert.deepEqual([before.seen, after.seen, after.win.name], [['reload'], [420], '']);
+  assert.equal(after.style.overflowAnchor, 'none', 'pictures that get their height late do not push the page on');
+  after.fire('load');
+  assert.equal(after.style.overflowAnchor, '');
+});
+
 test('a deleted task takes its tokens along', () => {
   const url = pv.localBrowserUrlFor({ id: 'gone', cwd: work }, 'site/index.html');
   assert.equal(pv.resolveLocalBrowser(url).kind, 'file');
