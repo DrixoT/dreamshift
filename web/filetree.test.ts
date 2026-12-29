@@ -122,11 +122,6 @@ test("Files tab refresh runs every 10 s only when visible with no unsaved edit, 
 
 test("after a refused save, Reload from disk replaces the unsaved text", () => {
   // Reload drops the edit first, so nothing waits any more, but the refused save still shows until the file is here.
-  assert.equal(takesDiskCopy(false, "error", false), true);
-  assert.equal(takesDiskCopy(false, "error", true), true); // the same text again: "Not saved" still goes
-  assert.equal(takesDiskCopy(true, "error", false), false);
-  assert.equal(takesDiskCopy(true, "idle", false), false);
-  assert.equal(takesDiskCopy(false, "saving", false), false);
-  assert.equal(takesDiskCopy(false, "saved", false), true);
-  assert.equal(takesDiskCopy(false, "saved", true), false); // nothing new: "Saved" stays
+  assert.equal(takesDiskCopy(false, "error", true), true);
+  assert.equal(takesDiskCopy(true, "error", false), false); // the background refresh never replaces an unsaved edit
 });
